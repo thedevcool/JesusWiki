@@ -34,23 +34,35 @@ The voice, lip and transcription models are open source (Chatterbox, LatentSync,
 | Hosting (your computer) and email (Gmail) | $0 | $0 |
 | **30-second video** | **≈ $0.35** | **≈ $4.30** |
 
-So **$10 a month is about 25 digital-twin videos, or 2 photo-avatar videos.** Upload a 10–30s clip of yourself talking to camera whenever you can. It looks more real and costs a tenth as much.
+So **$10 is about 25 digital-twin videos, or 2 photo-avatar videos.** Upload a 10–30s clip of yourself talking to camera whenever you can. It looks more real and costs a tenth as much.
 
-The budget is enforced in code:
+## Paying: once, up front
 
-- `CG_MONTHLY_BUDGET_USD=10`: no paid call starts if it would take the month over $10.
-- `CG_MAX_JOB_USD=10`: no single video can cost more than this.
-- The script page shows the render estimate before you approve.
-- Every paid step is logged in a ledger. The header shows what's left this month.
+There is no subscription. The AI work is billed by the two providers from prepaid credit, so you pay once:
 
-Prices are fal.ai and Anthropic list prices as of November 2026, and they change. The figures CaitlyGen uses are in `caitlygen/config.py` (`Prices`), and each can be overridden from `.env`. Fund fal.ai with exactly $10 of credit and that is also a hard cap on fal's side.
+| Where | What it pays for | Suggested |
+|---|---|---|
+| [fal.ai](https://fal.ai) > Billing | voice, lip-sync, photo animation, transcription | $7 |
+| [console.anthropic.com](https://console.anthropic.com) > Billing | script writing (~$0.10 a script) | $3 (or their minimum) |
+
+Leave **auto-reload off** on both, so neither can charge you again without you choosing to. When the credit is used up, calls stop. Nothing surprises you.
+
+CaitlyGen keeps a matching **wallet** that starts at $10 (`CG_STARTING_CREDIT_USD`):
+
+- Every paid step comes out of it, at list price, and is listed on the **Credit** page (tap the balance at the top).
+- **You get an email every time it goes down.** One email per finished video says what it cost and what's left ("video ready · $0.35 spent · $9.65 left"). Extra alerts go out when you drop below 50%, 25% and 10%.
+- Nothing paid starts if the balance can't cover it. You get an "out of credit" email instead.
+- `CG_MAX_JOB_USD` caps any single video.
+- When you top up again, record it on the Credit page. If the providers' dashboards show a slightly different amount left, use **Set balance** to match them.
+
+The wallet is CaitlyGen's own estimate; fal.ai and Anthropic are what actually charge you, and their dashboards are the final word. Prices are list prices as of November 2026 and change. CaitlyGen's figures are in `caitlygen/config.py` (`Prices`), and each can be overridden from `.env`.
 
 ## Set up (about 10 minutes)
 
 You need Python 3.10+ and ffmpeg (`brew install ffmpeg`, `sudo apt install ffmpeg`, or `winget install ffmpeg`).
 
 ```bash
-cd caitlygen
+cd CaitlyGen
 python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 cp .env.example .env
@@ -59,7 +71,7 @@ cp .env.example .env
 Fill in `.env`:
 
 1. **`ANTHROPIC_API_KEY`**: from console.anthropic.com. Writes the scripts.
-2. **`FAL_KEY`**: from fal.ai, under Dashboard > Keys. Add $10 credit.
+2. **`FAL_KEY`**: from fal.ai, under Dashboard > Keys. Add your credit (see *Paying* above).
 3. **Email**: `CG_NOTIFY_EMAIL` is where notices go. `SMTP_USER` and `SMTP_PASSWORD` are a Gmail address and a Gmail *app password* (Google Account > Security > 2-Step Verification > App passwords).
 
 Run it:
@@ -89,23 +101,44 @@ python -m pytest -q tests    # end-to-end test in mock mode
 
 Tick **Skip script review** to go straight from upload to finished video.
 
-## Running it somewhere other than your laptop
+## Running it on a small server (next to other apps)
 
-CaitlyGen is one process with a SQLite file and a `data/` folder. Any small Linux box works: a $4–6/month VPS, or an old PC at home. Rendering uses ffmpeg on the CPU; the heavy AI work happens on fal.ai.
+CaitlyGen is light: one Python process, a SQLite file and a `data/` folder. The heavy AI runs on fal.ai. Your server only does the editing with ffmpeg, about a minute of CPU per 30s video, one video at a time.
 
-- Set **`CG_PASSWORD`** before exposing it, so nobody else can spend your credit.
-- Set **`CG_BASE_URL`** to its public address so email links work.
-- Free "serverless" hosts that sleep or wipe the disk will lose jobs and uploads. Use a host with a persistent disk.
+**Minimum:** 1 CPU core, 1 GB RAM (2 GB is comfortable when sharing), 5 GB free disk, Ubuntu or Debian. Check with `nproc`, `free -h` and `df -h`.
+
+**Sharing the server with another app is fine.** CaitlyGen is set up to stay out of the way:
+
+- It listens on its own local port (8100), behind nginx on its own subdomain. Your other app's port and domain are untouched.
+- ffmpeg runs one thread at a low CPU priority (`CG_FFMPEG_THREADS=1`, `nice`), and systemd gives it a small CPU share (`CPUWeight=30`). When your other app is busy, it gets the CPU first, and CaitlyGen's render just takes a bit longer.
+- systemd caps CaitlyGen's memory at 900 MB, so it can't push your other app out of RAM.
+- Only one video renders at a time.
+
+Install (Ubuntu/Debian):
+
+```bash
+git clone https://github.com/<you>/CaitlyGen.git && cd CaitlyGen
+sudo bash deploy/install.sh          # ffmpeg, Python venv, a 'caitlygen' system user, systemd service
+sudo nano /opt/caitlygen/.env        # keys, email, CG_PASSWORD, CG_BASE_URL=https://caitlygen.yourdomain.com
+sudo systemctl start caitlygen
+```
+
+Then point a subdomain at the server and add the nginx site in `deploy/nginx-caitlygen.conf` (with `certbot` for free HTTPS). If your other app already uses port 8100, change the port in `deploy/caitlygen.service` and the nginx file.
+
+- Set **`CG_PASSWORD`**, so nobody else can spend your credit.
+- Set **`CG_BASE_URL`** to the public address, so email links work.
+- Uploads and videos live in `/opt/caitlygen/data`. Delete old job folders there if disk gets tight.
 
 ## Layout
 
 ```
+deploy/               install script, systemd service, nginx site
 caitlygen/
   app.py              web pages and upload handling
   worker.py           background thread: one job at a time
   config.py           settings, model IDs, prices
-  costs.py            estimates and the budget guard
-  db.py               SQLite: jobs + spend ledger
+  costs.py            estimates, the prepaid wallet, balance alerts
+  db.py               SQLite: jobs, top-ups, spend ledger
   notify.py           email over SMTP
   providers/llm.py    script writer (Claude, structured output)
   providers/fal.py    Whisper, Chatterbox, LatentSync, InfiniTalk on fal.ai, + mock versions

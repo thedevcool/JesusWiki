@@ -6,7 +6,7 @@ import threading
 import time
 import traceback
 
-from . import db, notify
+from . import costs, db, notify
 from .pipeline import steps
 
 log = logging.getLogger("caitlygen.worker")
@@ -18,7 +18,9 @@ def _run(job: dict, fn, phase: str) -> None:
     except Exception as e:  # report every failure on the job page and by email
         log.error("Job %s failed in %s:\n%s", job["id"], phase, traceback.format_exc())
         db.update_job(job["id"], status="failed", error=f"{phase}: {e}")
-        notify.send("CaitlyGen: a job failed", f"{phase} failed: {e}\n{notify.job_link(job['id'])}")
+        notify.send("CaitlyGen: a job failed",
+                    f"{phase} failed: {e}\n{notify.job_link(job['id'])}\n\n"
+                    f"Credit left: ${costs.balance():.2f}")
 
 
 def tick() -> bool:
@@ -45,6 +47,7 @@ def start() -> threading.Event:
             db.update_job(j["id"], status="new")
         elif j["status"] == "rendering":
             db.update_job(j["id"], status="queued")
+    costs.ensure_wallet()
     stop = threading.Event()
     threading.Thread(target=_loop, args=(stop,), daemon=True, name="caitlygen-worker").start()
     return stop

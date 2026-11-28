@@ -27,7 +27,7 @@ def prepare(job: dict) -> None:
     if data.get("narration"):
         costs.check(settings.prices.transcribe_per_call, "Transcribing your voice note")
         spoken = fal.transcribe(Path(data["narration"]))
-        db.record_spend(jid, "transcribe", 0 if settings.mock else settings.prices.transcribe_per_call)
+        costs.charge(jid, "transcribe", settings.prices.transcribe_per_call)
         if spoken:
             brief = f"{brief}\n\nVoice note from the creator: {spoken}".strip()
     if not brief:
@@ -45,7 +45,7 @@ def prepare(job: dict) -> None:
 
     costs.check(settings.prices.llm_per_call, "Writing the script")
     script = llm.write_script(brief, [Path(p) for p in data["products"]], presenter, data["target_seconds"])
-    db.record_spend(jid, "script", 0 if settings.mock else settings.prices.llm_per_call)
+    costs.charge(jid, "script", settings.prices.llm_per_call)
 
     data["script"] = script.model_dump()
     data["brief_used"] = brief
@@ -76,7 +76,7 @@ def render(job: dict) -> None:
     seg_audio: list[Path] = []
     for i, seg in enumerate(segments):
         seg_audio.append(fal.tts(seg["say"], d / f"seg{i}.wav", voice_ref))
-    db.record_spend(jid, "voice", 0 if settings.mock else costs.tts_cost(sum(len(s["say"]) for s in segments)))
+    costs.charge(jid, "voice", costs.tts_cost(sum(len(s["say"]) for s in segments)))
     lengths = [media.duration(a) for a in seg_audio]
     total = sum(lengths)
     if total > settings.max_video_seconds + 5:
@@ -93,7 +93,7 @@ def render(job: dict) -> None:
             avatar_video = fal.lipsync_video(source, talk_audio, d / "avatar.mp4")
         else:
             avatar_video = fal.photo_avatar(source, talk_audio, d / "avatar.mp4", script.get("avatar_prompt", ""))
-        db.record_spend(jid, "avatar", 0 if settings.mock else costs.lipsync_cost(talk_seconds, job["mode"]))
+        costs.charge(jid, "avatar", costs.lipsync_cost(talk_seconds, job["mode"]))
 
     # 3. Edit: avatar slices and product cutaways in script order.
     clips: list[Path] = []
@@ -121,6 +121,7 @@ def render(job: dict) -> None:
     data["seconds"] = round(media.duration(final), 1)
     db.update_job(jid, status="done", data=data)
     spent = (db.get_job(jid) or {}).get("spent_usd", 0)
-    notify.send("CaitlyGen: your video is ready",
-                f"\"{script.get('title', 'Your video')}\" is done ({data['seconds']}s, cost ${spent:.2f}).\n"
-                f"Watch and download: {notify.job_link(jid)}")
+    notify.send(f"CaitlyGen: video ready · ${spent:.2f} spent · ${costs.balance():.2f} left",
+                f"\"{script.get('title', 'Your video')}\" is done ({data['seconds']}s).\n"
+                f"Watch and download: {notify.job_link(jid)}\n\n"
+                f"This video cost ${spent:.2f}. Credit left: ${costs.balance():.2f} of ${costs.credit():.2f}.")

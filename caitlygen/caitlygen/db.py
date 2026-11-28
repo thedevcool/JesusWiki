@@ -29,6 +29,12 @@ CREATE TABLE IF NOT EXISTS jobs (
     estimate_usd REAL NOT NULL DEFAULT 0,
     spent_usd REAL NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS credits (       -- money you prepaid (top-ups)
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    at REAL NOT NULL,
+    usd REAL NOT NULL,
+    note TEXT NOT NULL DEFAULT ''
+);
 CREATE TABLE IF NOT EXISTS ledger (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     at REAL NOT NULL,
@@ -118,3 +124,33 @@ def month_spend() -> float:
     with _conn() as c:
         r = c.execute("SELECT COALESCE(SUM(usd),0) s FROM ledger WHERE month=?", (_month(),)).fetchone()
     return float(r["s"])
+
+
+def total_spent() -> float:
+    with _conn() as c:
+        return float(c.execute("SELECT COALESCE(SUM(usd),0) s FROM ledger").fetchone()["s"])
+
+
+def total_credit() -> float:
+    with _conn() as c:
+        return float(c.execute("SELECT COALESCE(SUM(usd),0) s FROM credits").fetchone()["s"])
+
+
+def has_credits() -> bool:
+    with _conn() as c:
+        return c.execute("SELECT 1 FROM credits LIMIT 1").fetchone() is not None
+
+
+def add_credit(usd: float, note: str = "") -> None:
+    with _lock, _conn() as c:
+        c.execute("INSERT INTO credits (at, usd, note) VALUES (?,?,?)", (time.time(), usd, note))
+
+
+def credit_history(limit: int = 20) -> list[dict[str, Any]]:
+    with _conn() as c:
+        return [dict(r) for r in c.execute("SELECT * FROM credits ORDER BY at DESC LIMIT ?", (limit,))]
+
+
+def spend_history(limit: int = 40) -> list[dict[str, Any]]:
+    with _conn() as c:
+        return [dict(r) for r in c.execute("SELECT * FROM ledger ORDER BY at DESC LIMIT ?", (limit,))]

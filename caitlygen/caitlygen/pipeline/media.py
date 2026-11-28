@@ -2,13 +2,14 @@
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 from pathlib import Path
 
 from ..config import settings
 
 FPS = 30
-VCODEC = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p", "-r", str(FPS)]
+VCODEC = ["-c:v", "libx264", "-threads", str(settings.ffmpeg_threads), "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p", "-r", str(FPS)]
 ACODEC = ["-c:a", "aac", "-b:a", "160k", "-ar", "44100", "-ac", "2"]
 
 
@@ -17,7 +18,9 @@ class MediaError(RuntimeError):
 
 
 def run(args: list[str]) -> None:
-    proc = subprocess.run(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", *args],
+    threads = ["-threads", str(settings.ffmpeg_threads), "-filter_threads", str(settings.ffmpeg_threads)]
+    nice = ["nice", "-n", "10"] if shutil.which("nice") else []
+    proc = subprocess.run([*nice, "ffmpeg", "-y", "-hide_banner", "-loglevel", "error", *threads, *args],
                           capture_output=True, text=True)
     if proc.returncode != 0:
         raise MediaError(proc.stderr.strip()[-1500:] or "ffmpeg failed")

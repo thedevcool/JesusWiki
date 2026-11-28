@@ -58,7 +58,8 @@ class Prices:
 class Settings:
     data_dir: Path = Path(os.getenv("CG_DATA_DIR", str(ROOT / "data")))
     mock: bool = _bool("CG_MOCK", False)  # True: no paid API calls, local fakes
-    monthly_budget_usd: float = float(os.getenv("CG_MONTHLY_BUDGET_USD", "10"))
+    starting_credit_usd: float = float(os.getenv("CG_STARTING_CREDIT_USD", "10"))
+    ffmpeg_threads: int = int(os.getenv("CG_FFMPEG_THREADS", "1"))  # keep low on a shared server
     max_job_usd: float = float(os.getenv("CG_MAX_JOB_USD", "10"))
     max_video_seconds: int = int(os.getenv("CG_MAX_VIDEO_SECONDS", "45"))
     width: int = int(os.getenv("CG_WIDTH", "720"))

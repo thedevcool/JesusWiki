@@ -39,6 +39,7 @@ def auth(creds: HTTPBasicCredentials | None = Depends(_basic)) -> None:
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    costs.ensure_wallet()
     stop = worker.start() if os.getenv("CG_NO_WORKER") != "1" else None
     yield
     if stop:
@@ -73,10 +74,36 @@ def _has_file(f: UploadFile | None) -> bool:
 def index(request: Request):
     return TEMPLATES.TemplateResponse(request, "index.html", {
         "jobs": db.list_jobs(30),
-        "remaining": costs.remaining_budget(),
-        "budget": settings.monthly_budget_usd,
+        "remaining": costs.balance(),
+        "credit": costs.credit(),
         "mock": settings.mock,
     })
+
+
+@app.get("/wallet")
+def wallet(request: Request):
+    return TEMPLATES.TemplateResponse(request, "wallet.html", {
+        "remaining": costs.balance(), "credit": costs.credit(), "spent": db.total_spent(),
+        "topups": db.credit_history(), "charges": db.spend_history(), "mock": settings.mock,
+    })
+
+
+@app.post("/wallet")
+def wallet_update(action: str = Form(...), usd: float = Form(...), note: str = Form("")):
+    if not 0 <= usd <= 10_000:
+        raise HTTPException(400, "Enter an amount between 0 and 10000.")
+    if action == "topup":
+        if usd <= 0:
+            raise HTTPException(400, "Top-up must be more than $0.")
+        db.add_credit(usd, note.strip()[:120] or "Top-up")
+    elif action == "set":
+        # Match the real balance on fal.ai + Anthropic: book the difference.
+        diff = round(usd - costs.balance(), 4)
+        if diff:
+            db.add_credit(diff, "Balance corrected to match providers")
+    else:
+        raise HTTPException(400, "Unknown action.")
+    return RedirectResponse("/wallet", status_code=303)
 
 
 @app.post("/jobs")
@@ -132,7 +159,7 @@ def job_page(request: Request, job_id: str):
     job = _job_or_404(job_id)
     est = costs.estimate_render(job["data"]["script"], job["mode"]) if job["data"].get("script") else None
     return TEMPLATES.TemplateResponse(request, "job.html", {
-        "job": job, "estimate": est, "remaining": costs.remaining_budget(),
+        "job": job, "estimate": est, "remaining": costs.balance(), "credit": costs.credit(),
         "n_products": len(job["data"].get("products", [])), "mock": settings.mock,
         "prices": dataclasses.asdict(settings.prices),
     })

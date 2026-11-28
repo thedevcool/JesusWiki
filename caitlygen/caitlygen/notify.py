@@ -30,5 +30,9 @@ def send(subject: str, body: str) -> bool:
         return False
 
 
+def wallet_link() -> str:
+    return f"{settings.base_url.rstrip('/')}/wallet"
+
+
 def job_link(job_id: str) -> str:
     return f"{settings.base_url.rstrip('/')}/jobs/{job_id}"

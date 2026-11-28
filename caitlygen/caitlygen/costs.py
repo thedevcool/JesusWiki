@@ -1,10 +1,19 @@
-"""Cost estimates and the budget guard."""
+"""Cost estimates, the prepaid wallet, and low-balance alerts.
+
+You pay once (e.g. $10 of credit on fal.ai + Anthropic). CaitlyGen keeps its own
+wallet of that amount, takes every paid step out of it, blocks anything that
+would overdraw it, and emails you as the balance goes down.
+"""
 from __future__ import annotations
 
-from . import db
+import logging
+
+from . import db, notify
 from .config import settings
 
+log = logging.getLogger("caitlygen.costs")
 WORDS_PER_SECOND = 2.6  # typical casual UGC delivery
+ALERT_LEVELS = (0.50, 0.25, 0.10)  # email when the balance drops below these shares of your credit
 
 
 class BudgetExceeded(RuntimeError):
@@ -40,8 +49,19 @@ def estimate_render(script: dict, mode: str) -> dict[str, float]:
     return parts
 
 
-def remaining_budget() -> float:
-    return round(settings.monthly_budget_usd - db.month_spend(), 4)
+# ------------------------------------------------------------------ wallet
+def ensure_wallet() -> None:
+    """First start: load the starting credit (CG_STARTING_CREDIT_USD, default $10)."""
+    if not db.has_credits() and settings.starting_credit_usd > 0:
+        db.add_credit(settings.starting_credit_usd, "Starting credit")
+
+
+def balance() -> float:
+    return round(db.total_credit() - db.total_spent(), 4)
+
+
+def credit() -> float:
+    return db.total_credit()
 
 
 def check(amount: float, what: str) -> None:
@@ -49,6 +69,28 @@ def check(amount: float, what: str) -> None:
         return
     if amount > settings.max_job_usd:
         raise BudgetExceeded(f"{what} would cost ~${amount:.2f}, over the per-video cap of ${settings.max_job_usd:.2f}.")
-    left = remaining_budget()
+    left = balance()
     if amount > left:
-        raise BudgetExceeded(f"{what} would cost ~${amount:.2f}, but only ${left:.2f} of this month's ${settings.monthly_budget_usd:.2f} is left.")
+        notify.send("CaitlyGen: out of credit",
+                    f"{what} needs ~${amount:.2f} but only ${left:.2f} is left.\n"
+                    f"Top up on fal.ai / Anthropic, then record it here: {notify.wallet_link()}")
+        raise BudgetExceeded(f"{what} would cost ~${amount:.2f}, but only ${left:.2f} credit is left. Top up to continue.")
+
+
+def charge(job_id: str, step: str, usd: float) -> None:
+    """Take a paid step out of the wallet and send an alert if a threshold was crossed."""
+    if settings.mock or usd <= 0:
+        return
+    before = balance()
+    db.record_spend(job_id, step, usd)
+    after = balance()
+    total = credit()
+    if total <= 0:
+        return
+    for level in ALERT_LEVELS:
+        mark = total * level
+        if before > mark >= after:
+            notify.send(f"CaitlyGen: {int(level * 100)}% of your credit left",
+                        f"Your CaitlyGen balance is now ${after:.2f} of ${total:.2f}.\n"
+                        f"Spending so far: ${total - after:.2f}. Details: {notify.wallet_link()}")
+            break

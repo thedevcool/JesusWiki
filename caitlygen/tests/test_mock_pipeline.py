@@ -75,6 +75,41 @@ def test_full_flow(env, avatar_name):
     assert client.get(f"/files/{job_id}/../../caitlygen.sqlite3").status_code == 404
 
 
+def test_wallet_and_alerts(env, monkeypatch):
+    import dataclasses
+
+    from caitlygen import costs, db, notify
+
+    _, client, _ = env
+    sent = []
+    monkeypatch.setattr(notify, "send", lambda subject, body: sent.append(subject) or True)
+    monkeypatch.setattr(costs, "settings", dataclasses.replace(costs.settings, mock=False))
+
+    costs.ensure_wallet()
+    costs.ensure_wallet()  # second start must not add the $10 again
+    assert db.total_credit() == 10
+    start = costs.balance()
+    costs.charge("job1", "avatar", 4.0)  # 10 -> ~6: no alert yet
+    assert sent == []
+    costs.charge("job1", "avatar", 1.5)  # crosses 50%
+    assert any("50%" in s for s in sent)
+    costs.charge("job1", "avatar", 3.0)  # crosses 25% and 10% in one go: one email
+    assert len(sent) == 2
+    assert round(costs.balance(), 2) == round(start - 8.5, 2)
+    with pytest.raises(costs.BudgetExceeded):
+        costs.check(5.0, "Rendering")
+    assert any("out of credit" in s for s in sent)
+
+    # Top up and correct the balance from the wallet page.
+    assert client.post("/wallet", data={"action": "topup", "usd": "10", "note": "Dec top-up"},
+                       follow_redirects=False).status_code == 303
+    assert round(costs.balance(), 2) == round(start + 1.5, 2)
+    client.post("/wallet", data={"action": "set", "usd": "7.25"})
+    assert round(costs.balance(), 2) == 7.25
+    page = client.get("/wallet")
+    assert page.status_code == 200 and "$7.25" in page.text
+
+
 def test_budget_guard(env, monkeypatch):
     import dataclasses
 
